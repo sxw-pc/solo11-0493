@@ -20,8 +20,10 @@ def physical_host(v, part):
 
 def begin_repair(v, id, item, station, responsible, observation):
     from .orders import reserved
+    from .exchange import controlled
     v.need('station', responsible)
     part = v.need('item', item)
+    require(not controlled(v, item), 'item is committed to an open exchange')
     require(part['state'] in ('stored', 'repair') and part['station'] == station
             and item not in reserved(v), 'repair requires unreserved local custody')
     require(not any(r['state'] == 'open' and r['item'] == item for r in v.all('repair')),
@@ -34,8 +36,11 @@ def begin_repair(v, id, item, station, responsible, observation):
 
 def install(v, id, repair, slot, component, effective, supply):
     from .orders import reserved, usable
+    from .exchange import controlled
     work = v.need('repair', repair)
+    require(work.get('exchange') is None, 'exchange repairs are signed through exchange steps')
     require(work['state'] == 'open', 'repair is closed')
+    require(not controlled(v, component), 'component is committed to an open exchange')
     slot = text(slot)
     effective = day(effective)
     host = v.need('item', work['item'])
@@ -82,6 +87,7 @@ def correct_installation(v, id, effective, responsible, reason):
 def finish_repair(v, repair, inspection):
     from .orders import usable
     work = v.need('repair', repair)
+    require(work.get('exchange') is None, 'exchange repairs are signed through exchange steps')
     part = v.need('item', work['item'])
     require(work['state'] == 'open' and part['state'] == 'repair' and part['inspection'] == inspection,
             'repair requires current inspection')

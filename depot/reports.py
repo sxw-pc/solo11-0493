@@ -55,8 +55,14 @@ def shift(v, station):
                 and any(line['state'] in ('loaded', 'in_transit', 'disputed') for line in t['lines'].values())]
     missing = [d for d in v.all('delivery') if d['station'] == station and d['state'] == 'loaned'
                and d.get('reported_missing_at')]
+    from .exchange import exchange_for_station
+    exchange = exchange_for_station(v, station)
+    exchange_view = None
+    if exchange is not None:
+        from .exchange import exchange_status
+        exchange_view = exchange_status(v, exchange['id'])
     return dict(station=station, known=v.seq, quality=quality, differences=differences, recalls=recalls,
-                incoming=incoming, missing=missing)
+                incoming=incoming, missing=missing, exchange=exchange_view)
 
 
 def trace(v, kind, id):
@@ -65,9 +71,10 @@ def trace(v, kind, id):
               'incident': 'incident', 'delivery': 'delivery', 'order': 'order', 'repair': 'repair',
               'transfer': 'transfer', 'installation': 'installation', 'previous': 'installation',
               'review': 'review', 'approval': 'substitute', 'difference': 'difference',
-              'supersedes': 'inspection', 'acceptance': 'inspection'}
+              'supersedes': 'inspection', 'acceptance': 'inspection', 'exchange': 'exchange'}
     kinds = {'station', 'source', 'item', 'inspection', 'incident', 'review', 'recall', 'order',
-             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty'}
+             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty',
+             'exchange'}
     require(kind in kinds, 'unknown record kind')
     pending = [(kind, id)]
     seen = set()
@@ -90,6 +97,14 @@ def trace(v, kind, id):
             links += [('review', review['id']) for review in record['reviews'].values()]
         if record_kind == 'repair':
             links += [('installation', install) for install in record['installations']]
+            if record.get('exchange'):
+                links += [('exchange', record['exchange'])]
+        if record_kind == 'exchange':
+            links += [('item', host['host']) for host in record['hosts']]
+            links += [('item', spare['item']) for spare in record['spares']]
+            links += [('item', key) for key in record['duty']]
+            links += [('repair', r['id']) for r in v.all('repair')
+                     if r.get('exchange') == key]
         if record_kind == 'transfer':
             links += [('item', item) for item in record['lines']]
             links += [(target, line[field]) for line in record['lines'].values()

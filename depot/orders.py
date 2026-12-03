@@ -8,6 +8,8 @@ def reserved(v):
               if line['state'] == 'reserved'}
     result.update({item: transfer['id'] for transfer in v.all('transfer')
                    for item, line in transfer['lines'].items() if line['state'] == 'requested'})
+    from .exchange import exchange_claims
+    result.update(exchange_claims(v))
     return result
 
 
@@ -80,6 +82,8 @@ def cancel(v, order, lines):
 def issue(v, order, station, lines):
     work = v.need('order', order)
     require(work['state'] == 'confirmed' and work['station'] == station, 'issue requires confirmed local order')
+    from .exchange import exchange_for_station, delivery_gate
+    exchange = exchange_for_station(v, station)
     issued, refused = {}, {}
     for key in ids(lines):
         line = work['lines'].get(key)
@@ -91,6 +95,12 @@ def issue(v, order, station, lines):
         if not usable(v, part, station):
             refused[key] = 'unavailable'
             continue
+        if exchange is not None:
+            # Judge the station as it will be *after* this line leaves the depot.
+            ok, reason = delivery_gate(v, exchange, part['id'])
+            if not ok:
+                refused[key] = reason
+                continue
         state = 'loaned' if line['mode'] == 'loan' else 'consumed'
         delivery = v.new('delivery', f'{v.seq}:{key}', order=order, line=key, item=part['id'],
                          station=station, state=state)

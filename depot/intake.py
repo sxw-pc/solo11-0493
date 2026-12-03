@@ -53,7 +53,9 @@ def inspect(v, id, item, outcome, observation):
 
 
 def locate(v, item, station, location):
+    from .exchange import controlled
     part = v.need('item', item)
+    require(not controlled(v, item), 'custody of this item is governed by an open exchange')
     require(part['station'] == station and part['state'] in ('stored', 'repair'), 'item not in local custody')
     part['location'] = text(location)
     return v.save('item', part)

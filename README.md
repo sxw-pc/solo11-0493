@@ -43,6 +43,8 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `begin_repair` | `id, item, station, responsible, observation` |
 | `install` | `id, repair, slot, component, effective, supply`，来源为同归属的 `recovered` 或库存 `stock` |
 | `finish_repair` | `repair, inspection`，须通过放行检验 |
+| `open_exchange` | `id, station, hosts, trays, duty, start, (spares, observation)`。一次为两台宿主泵对调槽位模块；`hosts` 各含 `host, slot, component, target`，`duty` 为本站应急值守整机，`spares` 为允许临时装用的本站合格备件（含 `item, slot`） |
+| `exchange_step` | `id, (step, effective, observation, inspection)`，按单据计划逐笔现场签认；放行步须带当前放行检验号 |
 | `correct_installation` | `id, effective, responsible, reason`，校正作用日期和返修责任 |
 | `warranty` | `id, item, station, start, end, (installation)`，可绑定具体安装凭证 |
 | `correct_warranty` | `id, station, start, end, reason` |
@@ -56,6 +58,15 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 
 配对字段参与精确比较，省略表示该编号或申请行未登记配对。实物入库、检验与业务可分配状态独立。退回已登记的替代件时须在归还站实际持有该替代件，原借件编号及处理凭证继续保留。归还后需重新检验才能分配。未收到的借件继续计入原交付责任，归还站记录在欠件申报中。可在质量追缴继续处理期间关闭已经履行归还义务的工单。
 
+### 模块互换
+
+一个站点同时只能有一张未结互换单。开单时按实物初态校验：两台宿主为本站未预留保管件、各自槽内当前模块编号属实且同归属，临时件为本站合格未预留库存且类型匹配单据声明的槽位，至少一台非宿主整机当前能值守，并给出两个编号托位。开单会生成一条从初态到完工的可行计划（无临时件时由值守整机顶班、两台宿主轮流上台；有临时件时先把一台宿主用备件装好放行再开修另一台），但计划上的动作只有逐笔 `exchange_step` 现场签认才改动实物。
+
+每步签认按实物核对：拆卸把模块置于托位并清空宿主槽位、原安装凭证保留可追溯且标记拆卸来源；模块须复验合格才能装到对方槽位，转装更新实际槽位与保管位置并生成新安装凭证（回收件须同归属，临时件记为 `temporary` 且来源为库存）；宿主须凭当前放行检验才能结束维修恢复值守。整机维修中、指定槽位为空或当前组件验收不合格都不算值守。普通 `begin_repair`、`install`、`finish_repair`、`locate` 不能作用于互换占用的编号。
+
+互换期间 `issue` 在原有逐行条件之外，按每一行真正出库后的状态再判两道：本站仍有合格值守泵，且用剩余实物与托位仍能把互换做完（对提交计划做状态化可完工推演）。待发泵出库前可以值守、出库后即剔除；同一笔发料的后续行看得到前面已实际交付的结果。不满足的行被拒绝并保留预留，同单合格的无关行照常交付。班中重开数据库时以已签认的实物状态续办，已借走的应急泵不会在剩余安排中重新出现。
+
+
 ## 工作查询
 
 | 查询 | 参数和结果 |
@@ -64,7 +75,8 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `inventory` | `station`，实物、装车暂存、安装组件、当前承诺和可用性 |
 | `work_status` | `order`，申请行、预留承诺、实物交付和欠件 |
 | `transfer_status` | `transfer`，各行原预留流水、装车、发运、签收及下一步 |
-| `shift` | `station`，未结质量、在途交接、追缴、盘点差异和已报告欠件 |
+| `shift` | `station`，未结质量、在途交接、追缴、盘点差异、已报告欠件和本站未结互换单 |
+| `exchange_status` | `id` 或 `station`，两台宿主的实装/空槽与值守状态、托位占用、临时件位置、应急泵值守、每步签认进度与下一步 |
 | `trace` | `kind, id`，从业务记录查看关联记录及对应原始指令和结果 |
 | `responsibility` | `item, effective`，在指定作用日期的安装、责任站及保修。日期格式 `YYYY-MM-DD` |
 
