@@ -4,10 +4,12 @@ from .store import ids, require, text
 
 
 def reserved(v):
+    from . import relay as relays
     result = {line['item']: order['id'] for order in v.all('order') for line in order['lines'].values()
               if line['state'] == 'reserved'}
     result.update({item: transfer['id'] for transfer in v.all('transfer')
                    for item, line in transfer['lines'].items() if line['state'] == 'requested'})
+    result.update(relays.promised_items(v))
     return result
 
 

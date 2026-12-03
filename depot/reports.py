@@ -2,6 +2,7 @@
 from .intake import accepted, holds
 from .orders import available, reserved
 from .repairs import installed_components, physical_host
+from . import relay as relays
 from .store import require
 
 
@@ -39,6 +40,43 @@ def transfer_status(v, transfer):
         for key, line in record['lines'].items()})
 
 
+def relay_status(v, relay):
+    record = v.need('relay', relay)
+    part = v.need('item', record['item'])
+    stop = relays.active_stop(record)
+    if stop is not None:
+        action = 'relay_reinspect'
+    elif record['state'] == 'delivered':
+        action = 'complete'
+    elif record['state'] == 'lost':
+        action = 'complete'
+    elif record['current'] is None:
+        action = 'order_next_leg'
+    else:
+        legs = [leg for leg in record['legs'] if leg['transfer'] == record['current']]
+        state = legs[0]['state'] if legs else None
+        action = {'ordered': 'load_or_cancel', 'loaded': 'dispatch',
+                  'in_transit': 'sign_or_report_difference', 'disputed': 'reconcile',
+                  'cancelled': 'order_next_leg', 'signed': 'order_next_leg',
+                  'lost': 'complete'}.get(state, 'none')
+    receipts = [dict(leg=leg['transfer'], station=leg.get('receipt_station'),
+                     acceptance=leg.get('acceptance'), sign_seq=leg.get('sign_seq'))
+                for leg in record['legs'] if leg['state'] == 'signed']
+    dispatches = [dict(leg=leg['transfer'], station=v.need('transfer', leg['transfer'])['origin'],
+                       dispatch_seq=leg.get('dispatch_seq'))
+                  for leg in record['legs'] if leg.get('dispatch_seq') is not None]
+    cancelled = [dict(leg=leg['transfer'], station=v.need('transfer', leg['transfer'])['origin'],
+                      from_station=leg['from'], to_station=leg['to'], cancel_seq=leg.get('cancel_seq'))
+                 for leg in record['legs'] if leg['state'] == 'cancelled']
+    return record | dict(position=relays.position(record),
+                         next_station=relays.next_station(record),
+                         promised=relays.promised(v, record, record['item']),
+                         physically_held=bool(part['station']),
+                         stopped=stop,
+                         next_action=action,
+                         receipts=receipts, dispatches=dispatches, cancelled=cancelled)
+
+
 def shift(v, station):
     v.need('station', station)
     quality = []
@@ -53,10 +91,13 @@ def shift(v, station):
     recalls = [r for r in v.all('recall') if r['station'] == station and r['state'] == 'open']
     incoming = [transfer_status(v, t['id']) for t in v.all('transfer') if t['destination'] == station
                 and any(line['state'] in ('loaded', 'in_transit', 'disputed') for line in t['lines'].values())]
+    relays = [relay_status(v, r['id']) for r in v.all('relay')
+              if r['state'] == 'open' and r['item'] in
+              {part['id'] for part in v.all('item') if part['station'] == station}]
     missing = [d for d in v.all('delivery') if d['station'] == station and d['state'] == 'loaned'
                and d.get('reported_missing_at')]
     return dict(station=station, known=v.seq, quality=quality, differences=differences, recalls=recalls,
-                incoming=incoming, missing=missing)
+                incoming=incoming, relays=relays, missing=missing)
 
 
 def trace(v, kind, id):
@@ -65,9 +106,11 @@ def trace(v, kind, id):
               'incident': 'incident', 'delivery': 'delivery', 'order': 'order', 'repair': 'repair',
               'transfer': 'transfer', 'installation': 'installation', 'previous': 'installation',
               'review': 'review', 'approval': 'substitute', 'difference': 'difference',
-              'supersedes': 'inspection', 'acceptance': 'inspection'}
+              'supersedes': 'inspection', 'acceptance': 'inspection', 'relay': 'relay',
+              'stop': 'inspection'}
     kinds = {'station', 'source', 'item', 'inspection', 'incident', 'review', 'recall', 'order',
-             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty'}
+             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty',
+             'relay'}
     require(kind in kinds, 'unknown record kind')
     pending = [(kind, id)]
     seen = set()
@@ -94,6 +137,12 @@ def trace(v, kind, id):
             links += [('item', item) for item in record['lines']]
             links += [(target, line[field]) for line in record['lines'].values()
                       for field, target in fields.items() if isinstance(line.get(field), str)]
+        if record_kind == 'relay':
+            links += [('item', record['item'])]
+            links += [('transfer', leg['transfer']) for leg in record['legs']]
+            links += [('inspection', stop['inspection']) for stop in record.get('stops', [])]
+            links += [('inspection', stop['reinspection']) for stop in record.get('stops', [])
+                      if stop.get('reinspection')]
         if record_kind == 'order':
             links += [('delivery', d['id']) for d in v.all('delivery') if d['order'] == key]
             links += [('item', line['item']) for line in record['lines'].values() if line['item']]

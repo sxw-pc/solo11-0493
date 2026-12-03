@@ -46,15 +46,19 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `correct_installation` | `id, effective, responsible, reason`，校正作用日期和返修责任 |
 | `warranty` | `id, item, station, start, end, (installation)`，可绑定具体安装凭证 |
 | `correct_warranty` | `id, station, start, end, reason` |
-| `transfer` | `id, origin, destination, items`，生成起站预留 |
+| `transfer` | `id, origin, destination, items, (relay)`，生成起站预留；给定 `relay` 时该程只载该运单实物 |
 | `load` / `dispatch` | `transfer, station, items`，起站分别登记装车和发运 |
 | `withdraw_acceptance` | `id, transfer, station, item, observation`，起站撤回仍在交接过程中的检验 |
 | `sign` | `transfer, station, location, items`，到站逐件签收 |
 | `difference` | `id, transfer, station, item, observation`，到站登记未到件或保管中的盘点差异 |
 | `resolve_difference` | `id, station, outcome, observation, (location)`，结论 `received` 时填写库位，或确认 `lost` |
-| `cancel_transfer` | `transfer, station, items`，起站释放尚未装车的预留 |
+| `cancel_transfer` | `transfer, station, items`，起站释放尚未装车的预留，运单随之可重新订同一程 |
+| `relay` / `relay_waybill` | `id, item, origin, destination, routes, (reinspect), (route)`，一件实物的多程运单 |
+| `relay_reinspect` | `id, relay, station, item, observation, (outcome)`，在获准站补做接续撤回的复验 |
 
 配对字段参与精确比较，省略表示该编号或申请行未登记配对。实物入库、检验与业务可分配状态独立。退回已登记的替代件时须在归还站实际持有该替代件，原借件编号及处理凭证继续保留。归还后需重新检验才能分配。未收到的借件继续计入原交付责任，归还站记录在欠件申报中。可在质量追缴继续处理期间关闭已经履行归还义务的工单。
+
+接力运单只跟一个实物编号。`routes` 为线路名到该线完整站点表的映射（`{"河西": ["东站","中转站","南站"]}`），也可给 `stations` 列表；`reinspect` 登记本单获准复验的站点。开单时系统按线路条件推荐一条并记为 `route`，`route` 可覆盖推荐。线路可标注 `vehicle`（`current` 为当班直达，`next` 为下一班）或 `direct` 布尔值。各程仍用 `transfer`、`load`、`dispatch`、`sign` 办理；只有该运单当程的实际签收才推进运单，目的站或编号不符的普通调拨凭证不能销掉这一程。中转签收后实物虽在本站入库，余程仍专占该编号：本地工单预留与普通调拨都不可用，只有凭同一运单才能订下一程。装车前取消的下一程可由起站经正常入口取消，运单仍专占并可用新的调拨编号重订同一程；旧单保持取消。第一程装车后起点撤回验收的，中转站仍按现有规则签收，但停运需由获准站通过 `relay_reinspect` 接续该次撤回才能恢复；普通 `inspect` 即使合格也不能解除停运。
 
 ## 工作查询
 
@@ -64,6 +68,7 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `inventory` | `station`，实物、装车暂存、安装组件、当前承诺和可用性 |
 | `work_status` | `order`，申请行、预留承诺、实物交付和欠件 |
 | `transfer_status` | `transfer`，各行原预留流水、装车、发运、签收及下一步 |
+| `relay_status` | `relay`，运单推荐的线路与理由、实物所在站、下一程、余程专占、撤回停运及历次订程、发运和签收 |
 | `shift` | `station`，未结质量、在途交接、追缴、盘点差异和已报告欠件 |
 | `trace` | `kind, id`，从业务记录查看关联记录及对应原始指令和结果 |
 | `responsibility` | `item, effective`，在指定作用日期的安装、责任站及保修。日期格式 `YYYY-MM-DD` |
