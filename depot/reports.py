@@ -14,6 +14,8 @@ def inventory(v, station):
         for part in v.all('item') if part['station'] == station
         and part['state'] in ('stored', 'repair', 'disputed')],
         staged=[part for part in v.all('item') if part['station'] == station and part['state'] == 'loaded'],
+        disposing=[part for part in v.all('item')
+                   if part['station'] == station and part['state'] == 'disposing'],
         installed=[part | dict(custody_host=host['id']) for part in v.all('item')
                    if part['state'] == 'installed' and (host := physical_host(v, part))['station'] == station
                    and host['state'] in ('stored', 'repair', 'disputed', 'loaded')])
@@ -55,8 +57,9 @@ def shift(v, station):
                 and any(line['state'] in ('loaded', 'in_transit', 'disputed') for line in t['lines'].values())]
     missing = [d for d in v.all('delivery') if d['station'] == station and d['state'] == 'loaned'
                and d.get('reported_missing_at')]
+    disposals = [h for h in v.all('handover') if h['station'] == station and h['state'] == 'open']
     return dict(station=station, known=v.seq, quality=quality, differences=differences, recalls=recalls,
-                incoming=incoming, missing=missing)
+                incoming=incoming, missing=missing, disposals=disposals)
 
 
 def trace(v, kind, id):
@@ -65,9 +68,11 @@ def trace(v, kind, id):
               'incident': 'incident', 'delivery': 'delivery', 'order': 'order', 'repair': 'repair',
               'transfer': 'transfer', 'installation': 'installation', 'previous': 'installation',
               'review': 'review', 'approval': 'substitute', 'difference': 'difference',
-              'supersedes': 'inspection', 'acceptance': 'inspection'}
+              'supersedes': 'inspection', 'acceptance': 'inspection',
+              'handover': 'handover', 'detached_by': 'handover', 'destroyed_receipt': 'receipt'}
     kinds = {'station', 'source', 'item', 'inspection', 'incident', 'review', 'recall', 'order',
-             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty'}
+             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty',
+             'handover', 'receipt'}
     require(kind in kinds, 'unknown record kind')
     pending = [(kind, id)]
     seen = set()
@@ -97,5 +102,16 @@ def trace(v, kind, id):
         if record_kind == 'order':
             links += [('delivery', d['id']) for d in v.all('delivery') if d['order'] == key]
             links += [('item', line['item']) for line in record['lines'].values() if line['item']]
+        if record_kind == 'handover':
+            links += [('item', record['host'])]
+            links += [('item', item_id) for item_id in record.get('keep', [])]
+            links += [('item', item_id) for item_id in record.get('scope', [])]
+            links += [('item', item_id) for item_id in record.get('retained', [])]
+            links += [('receipt', receipt_id) for receipt_id in record.get('receipts', [])]
+            links += [('installation', removal['installation']) for removal in record.get('removals', [])]
+            links += [('item', removal['component']) for removal in record.get('removals', [])]
+            links += [('item', removal['host']) for removal in record.get('removals', [])]
+        if record_kind == 'receipt':
+            links += [('item', item_id) for item_id in record.get('items', [])]
         pending.extend(links)
     return dict(known=v.seq, records=records)

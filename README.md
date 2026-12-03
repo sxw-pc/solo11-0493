@@ -53,6 +53,8 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `difference` | `id, transfer, station, item, observation`，到站登记未到件或保管中的盘点差异 |
 | `resolve_difference` | `id, station, outcome, observation, (location)`，结论 `received` 时填写库位，或确认 `lost` |
 | `cancel_transfer` | `transfer, station, items`，起站释放尚未装车的预留 |
+| `handover` | `id, station, host, keep, (positions), (observation)`，交废交接：登记站点、整机编号、必须留下的编号与现场确认拆开的安装位置。`positions` 每项含 `host, slot, component`（可附 `installation` 由系统核对）；省略或为空时按 `keep` 做最小拆卸默认方案 |
+| `receipt` | `id, handover, items, (observation)`，销毁回执；`items` 必须与交接实际交出范围 `scope` 完全一致（编号集合），结案后范围编号永久 `destroyed` |
 
 配对字段参与精确比较，省略表示该编号或申请行未登记配对。实物入库、检验与业务可分配状态独立。退回已登记的替代件时须在归还站实际持有该替代件，原借件编号及处理凭证继续保留。归还后需重新检验才能分配。未收到的借件继续计入原交付责任，归还站记录在欠件申报中。可在质量追缴继续处理期间关闭已经履行归还义务的工单。
 
@@ -61,13 +63,23 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | 查询 | 参数和结果 |
 | --- | --- |
 | `available` | `station`，可对下一工单承诺的库存 |
-| `inventory` | `station`，实物、装车暂存、安装组件、当前承诺和可用性 |
+| `inventory` | `station`，实物、装车暂存、待销毁（`disposing`）、安装组件、当前承诺和可用性 |
 | `work_status` | `order`，申请行、预留承诺、实物交付和欠件 |
 | `transfer_status` | `transfer`，各行原预留流水、装车、发运、签收及下一步 |
-| `shift` | `station`，未结质量、在途交接、追缴、盘点差异和已报告欠件 |
+| `shift` | `station`，未结质量、在途交接、待回执交废单、追缴、盘点差异和已报告欠件 |
 | `trace` | `kind, id`，从业务记录查看关联记录及对应原始指令和结果 |
 | `responsibility` | `item, effective`，在指定作用日期的安装、责任站及保修。日期格式 `YYYY-MM-DD` |
+| `handover_status` | `handover`（或 `id`），交接单、回执与涉及编号的当前/时点实物状态 |
+| `disposals` | `station`，本站全部交废交接单 |
 
 `--known` 接受业务流水号、UTC 日期（含当天）或带时区的 ISO 时间戳。历史交接日盘点通过 `inventory --known` 重建。`responsibility` 的 `effective` 是业务凭证确认的作用日期，`--known` 则限制当时能够看到的凭证及更正。已安装件的当下实物位置可由宿主追查。
+
+## 交废交接与销毁回执
+
+`handover` 沿用同一套实物与承诺账：整机必须是本站 `stored` 实物、不在 `reserved` 合并池（工单预留与调拨预留）中、且没有未结维修；划分只依据 `install` 形成的当前安装关系（`item.host` 与 `installation` 凭证），`split` 产生的 `parent` 父件关系仅用于追溯来源。每处申报位置都要核对到当前槽位凭证的原宿主、槽位和组件编号；位置已变动，或任一 `keep` 编号在划分后仍落在 `scope` 待销毁范围，整笔交接拒绝且不写入任何状态。
+
+提交后，被拆开的顶件变为本站独立 `stored` 实物并清空当前验收，必须重新 `inspect` 通过后才能 `reserve` 或 `install`；它仍带着的下级安装件随它留在本站。整机及未拆开分支上仍装着的编号转为 `disposing`，退出 `available`、`inventory.physical` 与维修流转，但仍出现在 `inventory.disposing` 和 `shift.disposals` 中等待回执。回执 `receipt` 指向交接单，所列编号与 `scope` 完全一致才结案，范围编号转为 `destroyed` 永久销账；错列（如把已拆走并装机的编号列入）整笔拒绝。同一请求号重试返回原结果；交接结案后另一份回执不能再次销账。
+
+未指定 `positions` 时采用**最小拆卸默认方案**：为每个 `keep` 编号切断它在当前直接宿主槽位上的安装边，不多拆。对旧机 H 装模块 M、M 内装必须留下的泵 P 的输入（`keep=['P']`），默认即“只拆 P”：P 重验后可独立领用或装入另一台整机，M 仍装在 H 上，回执范围为 `['H','M']`，回收商按 H、M 两个编号签收。操作员也可提交现场实际拆开的位置（如只拆 H/M 整块留下 M 与其中的 P，或 H/M 与 M/P 两处同拆），系统按同一套核对与销账条件处理。交接时被拆开的槽位凭证会标记 `detached_by`；之后对留下的顶件开维修并在原槽位用 `install` 装入新件时，系统识别槽位已由交废拆空，不再按换件流程把旧件取走，旧安装凭证与交接单仍可经 `trace` 追查；交接前的 `--known` 查询仍能重建当时的安装关系。
 
 数据库初始化和升级使用 `PRAGMA user_version`。成功写入同时追加请求凭证和实体版本。预留、交接和其他写操作都在 `BEGIN IMMEDIATE` 内重新核对记录。SQLite 文件包含全部业务数据和历史版本。

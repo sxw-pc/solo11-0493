@@ -51,10 +51,21 @@ def install(v, id, repair, slot, component, effective, supply):
         old = previous[-1]
         require(effective > old['effective'], 'installation dates must advance within slot')
         removed = v.need('item', old['component'])
-        require(removed['state'] == 'installed' and removed['host'] == host['id'], 'previous component mismatch')
-        removed.update(state='repair', host=None, station=work['station'],
-                       location=host['location'], inspection=None)
-        v.save('item', removed)
+        if removed['state'] == 'installed' and removed['host'] == host['id']:
+            # Normal replacement: the incumbent comes back to local repair custody.
+            removed.update(state='repair', host=None, station=work['station'],
+                           location=host['location'], inspection=None)
+            v.save('item', removed)
+        else:
+            # The slot was already opened by a disposal handover: the old numbered
+            # component is a retained, independently custodied item (possibly already
+            # re-inspected or fitted elsewhere).  The emptied slot must not take that
+            # component through the replacement flow again; the old installation record
+            # remains as the traceable proof of the original fitting.
+            require(bool(old.get('detached_by'))
+                    and removed['state'] in ('stored', 'repair')
+                    and removed.get('host') is None,
+                    'previous component mismatch')
     record = v.new('installation', id, repair=repair, host=host['id'], slot=slot, component=component,
                    source=part['source'], supply=supply, effective=effective, responsible=work['responsible'],
                    previous=previous[-1]['id'] if previous else None)
