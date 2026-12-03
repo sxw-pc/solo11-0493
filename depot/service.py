@@ -1,5 +1,5 @@
 """Command routing shared by the CLI, demo and integrations."""
-from . import intake, orders, repairs, reports, transfers
+from . import intake, orders, repairs, reports, service_life, transfers
 from .store import require
 
 
@@ -10,11 +10,14 @@ COMMANDS = {fn.__name__: fn for fn in (
     orders.approve_substitute, orders.return_items, orders.close,
     repairs.begin_repair, repairs.install, repairs.correct_installation, repairs.finish_repair,
     repairs.warranty, repairs.correct_warranty,
+    service_life.register_life_limit, service_life.register_service_period,
+    service_life.register_meter_reading,
     transfers.transfer, transfers.load, transfers.dispatch, transfers.withdraw_acceptance,
     transfers.sign, transfers.difference, transfers.resolve_difference, transfers.cancel_transfer,
 )}
 QUERIES = {fn.__name__: fn for fn in (orders.available, repairs.responsibility, reports.inventory,
-                                    reports.work_status, reports.transfer_status, reports.shift, reports.trace)}
+                                    reports.work_status, reports.transfer_status, reports.shift,
+                                    reports.trace, service_life.service_life)}
 
 
 def command(store, action, request, arguments):

@@ -1,5 +1,6 @@
 """Work orders, reservations, issue and returns."""
 from .intake import accepted
+from .service_life import evaluate_issue
 from .store import ids, require, text
 
 
@@ -35,12 +36,21 @@ def order(v, id, station, lines):
     for key, spec in lines.items():
         text(key)
         require(isinstance(spec, dict) and {'model', 'component', 'mode'} <= spec.keys()
-                and spec.keys() <= {'model', 'component', 'mode', 'pair'}, 'invalid line')
+                and spec.keys() <= {'model', 'component', 'mode', 'pair', 'hours',
+                                    'certification'}, 'invalid line')
         require(spec['mode'] in ('loan', 'consume'), 'invalid issue mode')
         pair = spec.get('pair')
+        hours = spec.get('hours')
+        if hours is not None:
+            require(spec['mode'] == 'consume', 'running hours require a consumable line')
+            require(isinstance(hours, int) and not isinstance(hours, bool) and hours > 0,
+                    'hours must be a positive integer')
+        certification = spec.get('certification', 'segment')
+        require(certification in ('segment', 'joint'), 'invalid certification mode')
         result[key] = dict(model=text(spec['model']), component=text(spec['component']),
                            mode=spec['mode'], pair=None if pair is None else text(pair),
-                           state='pending', item=None)
+                           state='pending', item=None, hours=hours,
+                           certification=certification)
     return v.new('order', id, station=station, state='open', lines=result)
 
 
@@ -91,9 +101,18 @@ def issue(v, order, station, lines):
         if not usable(v, part, station):
             refused[key] = 'unavailable'
             continue
+        if line.get('hours') is not None:
+            evidence = evaluate_issue(v, part['id'], line['hours'], line.get('certification', 'segment'))
+            if not evidence['allowed']:
+                refused[key] = dict(reason='service_life', evidence=evidence)
+                continue
+            if not evidence['components']:
+                evidence = None
+        else:
+            evidence = None
         state = 'loaned' if line['mode'] == 'loan' else 'consumed'
         delivery = v.new('delivery', f'{v.seq}:{key}', order=order, line=key, item=part['id'],
-                         station=station, state=state)
+                         station=station, state=state, service_life=evidence)
         line.update(state=state, delivery=delivery['id'])
         part.update(state=state, location=None)
         v.save('item', part)

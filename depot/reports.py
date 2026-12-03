@@ -65,9 +65,10 @@ def trace(v, kind, id):
               'incident': 'incident', 'delivery': 'delivery', 'order': 'order', 'repair': 'repair',
               'transfer': 'transfer', 'installation': 'installation', 'previous': 'installation',
               'review': 'review', 'approval': 'substitute', 'difference': 'difference',
-              'supersedes': 'inspection', 'acceptance': 'inspection'}
+              'supersedes': 'meter_reading', 'acceptance': 'inspection'}
     kinds = {'station', 'source', 'item', 'inspection', 'incident', 'review', 'recall', 'order',
-             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty'}
+             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty',
+             'life_limit', 'service_period', 'meter_reading'}
     require(kind in kinds, 'unknown record kind')
     pending = [(kind, id)]
     seen = set()
@@ -80,11 +81,21 @@ def trace(v, kind, id):
         record = v.need(record_kind, key)
         records.append(dict(kind=record_kind, record=record, history=v.history(record_kind, key)))
         links = [(target, record[field]) for field, target in fields.items()
-                 if isinstance(record.get(field), str) and not (field == 'component' and record_kind != 'installation')]
+                 if isinstance(record.get(field), str)
+                 and not (field == 'component' and record_kind != 'installation')
+                 and not (field == 'supersedes' and record_kind != 'meter_reading')]
+        if record_kind == 'inspection' and isinstance(record.get('supersedes'), str):
+            links.append(('inspection', record['supersedes']))
         if record_kind == 'item':
             links += [('incident', incident) for incident in holds(v, record)]
             links += [('installation', install['id']) for install in v.all('installation')
                       if key in (install['host'], install['component'])]
+            links += [('life_limit', limit['id']) for limit in v.all('life_limit')
+                      if limit['item'] == key]
+            links += [('service_period', period['id']) for period in v.all('service_period')
+                      if period['host'] == key]
+            links += [('meter_reading', reading['id']) for reading in v.all('meter_reading')
+                      if reading['host'] == key]
         if record_kind == 'incident':
             links += [('item', target) for target in record['targets']]
             links += [('review', review['id']) for review in record['reviews'].values()]
