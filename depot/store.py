@@ -43,6 +43,21 @@ MIGRATIONS = (
            REFERENCES journal(seq), data TEXT NOT NULL, PRIMARY KEY(kind,id,seq))''',
     ),
     ('CREATE INDEX revisions_by_event ON revisions(seq)',),
+    (
+        # Cross-process reusable fast path for orders.available: one complete
+        # answer snapshot per (station, journal sequence), plus small relation
+        # indexes used by incremental maintenance.  Derived data is
+        # replaceable and never replaces the business revisions.
+        '''CREATE TABLE fast_snapshot (station TEXT NOT NULL, seq INTEGER NOT NULL,
+           payload TEXT NOT NULL, PRIMARY KEY (station, seq)) WITHOUT ROWID''',
+        '''CREATE TABLE fast_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) WITHOUT ROWID''',
+        '''CREATE TABLE fast_lineage (child TEXT PRIMARY KEY, parent TEXT NOT NULL) WITHOUT ROWID''',
+        'CREATE INDEX fast_lineage_parent ON fast_lineage(parent)',
+        '''CREATE TABLE fast_install (child TEXT PRIMARY KEY, host TEXT NOT NULL) WITHOUT ROWID''',
+        'CREATE INDEX fast_install_host ON fast_install(host)',
+        '''CREATE TABLE fast_promise (item TEXT PRIMARY KEY,
+           owner_kind TEXT NOT NULL, owner_id TEXT NOT NULL) WITHOUT ROWID''',
+    ),
 )
 
 

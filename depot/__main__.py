@@ -32,6 +32,10 @@ def main(argv=None):
     read.add_argument('action', choices=sorted(QUERIES))
     read.add_argument('arguments', nargs='?', default='{}')
     read.add_argument('--known')
+    read.add_argument('--fast-only', action='store_true',
+                     help='available only: return the reusable derived-list envelope')
+    read.add_argument('--capacity', type=int, default=None,
+                      help='available only: retained complete lists per station (default 1)')
     routes.add_parser('demo')
     try:
         args = parser.parse_args(argv)
@@ -40,7 +44,12 @@ def main(argv=None):
                 result = command(store, args.action, args.request, parse(args.arguments))
             elif args.route == 'show':
                 known = int(args.known) if args.known and args.known.isdecimal() else args.known
-                result = query(store, args.action, parse(args.arguments), known)
+                arguments = parse(args.arguments)
+                if args.fast_only:
+                    arguments['fast_only'] = True
+                if args.capacity is not None:
+                    arguments['capacity'] = args.capacity
+                result = query(store, args.action, arguments, known)
             else:
                 result = demo(store)
         print(encode(result))

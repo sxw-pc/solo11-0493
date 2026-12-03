@@ -60,7 +60,7 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 
 | 查询 | 参数和结果 |
 | --- | --- |
-| `available` | `station`，可对下一工单承诺的库存 |
+| `available` | `station`，可对下一工单承诺的库存。默认返回零件记录列表（原格式、原语义，含 `--known` 历史流水）；可选 `fast_only: true`（CLI 另有 `--fast-only`）返回快速答复信封 |
 | `inventory` | `station`，实物、装车暂存、安装组件、当前承诺和可用性 |
 | `work_status` | `order`，申请行、预留承诺、实物交付和欠件 |
 | `transfer_status` | `transfer`，各行原预留流水、装车、发运、签收及下一步 |
@@ -71,3 +71,15 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 `--known` 接受业务流水号、UTC 日期（含当天）或带时区的 ISO 时间戳。历史交接日盘点通过 `inventory --known` 重建。`responsibility` 的 `effective` 是业务凭证确认的作用日期，`--known` 则限制当时能够看到的凭证及更正。已安装件的当下实物位置可由宿主追查。
 
 数据库初始化和升级使用 `PRAGMA user_version`。成功写入同时追加请求凭证和实体版本。预留、交接和其他写操作都在 `BEGIN IMMEDIATE` 内重新核对记录。SQLite 文件包含全部业务数据和历史版本。
+
+## `available` 快速路径（交班终端）
+
+`available` 仍是唯一的可用性语义来源：状态、站点、工单/调拨预留、验收结论、拆分父链质量事件与安装后代检查都与原来逐件一致；领料、预留、调拨等写入口继续调用原有 `usable`/`reserved` 业务检查，快速路径不参与写入判定。
+
+- 省略 `fast_only`（或传 `false`）时返回原来的零件记录列表；旧库升级后、以及任意 `--known` 历史流水都按原语义普通查询。普通查询在当前流水计算出名单后，会把该流水的完整名单作为派生快照持久化（历史 `--known` 查询不覆盖当前快照）。
+- `fast_only: true` 返回信封：`{fast:true, ready, station, seq, ids, items, ...}`。`seq` 是实际选中的流水；`ready:true` 时 `items`/`list`/`available` 给出与普通查询逐项相同的完整名单。没有可直接复用的完整名单时 `ready:false`、`needs_query:true` 并给出 `reason`（如 `fast_path_not_built`、`historical_sequence_not_retained`），此时绝不把未就绪报成空库存，交班终端应回退普通查询。
+- 派生数据存于 `fast_snapshot`（按站点+流水的完整名单）以及 `fast_lineage`（拆分父边）、`fast_install`（当前安装边）、`fast_promise`（预留承诺）三张关系索引，随 `PRAGMA user_version=3` 迁移建表，跨进程复用、关闭重开后结果不变。快查命中快照时不解码任何业务实体修订；当前流水缺少快照而存在旧基准时，只应用基准之后的增量修订并对受影响闭包做定向重估（不做站点全量回扫；首次建立的完整读取只发生在普通查询建库时）。快照与索引在单个 `BEGIN IMMEDIATE` 事务内发布，失败或中途退出只会回滚到上一份完整名单，其他进程读不到半更新名单。
+- 容量策略固定为**每站点只保留最新的 `capacity` 份完整名单**（默认 `capacity=1`，即把名额让给新名单）。`capacity` 为正整数，可随 `available` 参数或 CLI `--capacity` 持久化到站点；保留策略只有“最新 N 份”一种，不提供值班员临时切换的两种模式。容量为 1 时每站点 `fast_snapshot` 恰有一行可直接返回名单，关系索引只是增量维护元数据，不构成第二份可独立恢复的名单副本。交班场景因此保证接班人在复验提交后可立即快查当前名单确认 H 可领；白班核对已用过的旧流水 K 时若 K 已被淘汰，快查会明确要求普通查询，而 `available --known K` 的普通历史查询始终准确排除 H。
+- 按原请求号重放取消（不产生新流水/修订）或提交被业务拒绝的预留（事务回滚、不留流水）都不会使已可复用的快照失效。
+
+`test_fastpath.py` 用标准库 `unittest` 从公开作业/查询入口核对 H→M→C 装配与拆分质量事件的传播、历史流水、关闭重开与 CLI 跨进程答复、预留前/中/后名单、重放与拒绝预留、容量策略、旧库升级、失败原子性，以及 200 件独立散件下每个变更到下一次准确快查的实体修订解码数（仪表按 `revisions` 行计数，每周期 ≤40）并与普通查询逐项比对。

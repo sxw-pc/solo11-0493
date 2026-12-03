@@ -17,10 +17,20 @@ def usable(v, part, station):
             and all(accepted(v, child) for child in installed_components(v, part['id'])))
 
 
-def available(v, station):
+def available(v, station, fast_only=False, capacity=None):
     v.need('station', station)
+    if fast_only:
+        # Shift-terminal fast path: serves persisted snapshots / bounded
+        # incremental maintenance and never falls back to a full rescan.
+        from .fastpath import fast_available
+        return fast_available(v, station, capacity)
     promises = reserved(v)
-    return [part for part in v.all('item') if part['id'] not in promises and usable(v, part, station)]
+    items = [part for part in v.all('item') if part['id'] not in promises and usable(v, part, station)]
+    # Publish the exact answer at the current head as a reusable snapshot.
+    # Historical cutoffs (v.seq behind the journal head) stay pure reads.
+    from .fastpath import publish_current
+    publish_current(v, station, items, capacity)
+    return items
 
 
 def compatible(v, item, line):
