@@ -46,6 +46,7 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `correct_installation` | `id, effective, responsible, reason`，校正作用日期和返修责任 |
 | `warranty` | `id, item, station, start, end, (installation)`，可绑定具体安装凭证 |
 | `correct_warranty` | `id, station, start, end, reason` |
+| `stocktake` | `id, station, known, hosts, parts, observations`，按台账流水 `known` 时的装配盲盘交账。`hosts` 为本地宿主（连同当时已装后代一起盘），`parts` 为散件；`observations` 每行代表一件实物，含 `id, candidates, (parent)`，`parent` 注明其装在哪一条观察的宿主里 |
 | `transfer` | `id, origin, destination, items`，生成起站预留 |
 | `load` / `dispatch` | `transfer, station, items`，起站分别登记装车和发运 |
 | `withdraw_acceptance` | `id, transfer, station, item, observation`，起站撤回仍在交接过程中的检验 |
@@ -55,6 +56,8 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `cancel_transfer` | `transfer, station, items`，起站释放尚未装车的预留 |
 
 配对字段参与精确比较，省略表示该编号或申请行未登记配对。实物入库、检验与业务可分配状态独立。退回已登记的替代件时须在归还站实际持有该替代件，原借件编号及处理凭证继续保留。归还后需重新检验才能分配。未收到的借件继续计入原交付责任，归还站记录在欠件申报中。可在质量追缴继续处理期间关闭已经履行归还义务的工单。
+
+盲盘交账把同一证据范围内的观察同时解释通：每行占用一个编号，同一编号只能占一次，注明的装配关系须与盘点时台账的直接宿主关系吻合。候选编号或装配关系相互借用的观察归入同一证据范围，各范围独立签结；证据冲突的范围记为 `conflict`，须回现场核对，不会当成全数未点到。每种可行解释都点到的编号记 `sighted`，只在部分解释中出现的记 `ambiguous`，没有任何解释点到的记 `missed`。交账后本批未取得 `sighted` 的编号不得随工单发出：实际 `issue` 时按当时实际装配检查宿主及已装组件，拒绝原因 `stocktake_hold`，被拒绝的行保留预留。同一编号被多批盘点覆盖时以最新一批交账结论为准。维修、安装等台账动作不受盘点暂停影响，未进入盲盘范围的编号照常办理。
 
 ## 工作查询
 
@@ -66,6 +69,7 @@ python3 -B -m depot --db local.sqlite3 show inventory '{"station":"银苇站"}'
 | `transfer_status` | `transfer`，各行原预留流水、装车、发运、签收及下一步 |
 | `shift` | `station`，未结质量、在途交接、追缴、盘点差异和已报告欠件 |
 | `trace` | `kind, id`，从业务记录查看关联记录及对应原始指令和结果 |
+| `stocktake_status` | `id`，盲盘交账结论：每个盘点编号的 `sighted`、`ambiguous`、`missed` 或 `conflict`，各证据范围的签结状态，以及仍暂停发出的编号 |
 | `responsibility` | `item, effective`，在指定作用日期的安装、责任站及保修。日期格式 `YYYY-MM-DD` |
 
 `--known` 接受业务流水号、UTC 日期（含当天）或带时区的 ISO 时间戳。历史交接日盘点通过 `inventory --known` 重建。`responsibility` 的 `effective` 是业务凭证确认的作用日期，`--known` 则限制当时能够看到的凭证及更正。已安装件的当下实物位置可由宿主追查。

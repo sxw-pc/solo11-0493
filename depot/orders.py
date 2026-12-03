@@ -78,8 +78,11 @@ def cancel(v, order, lines):
 
 
 def issue(v, order, station, lines):
+    from .repairs import installed_components
+    from .stocktake import stocktake_holds
     work = v.need('order', order)
     require(work['state'] == 'confirmed' and work['station'] == station, 'issue requires confirmed local order')
+    holds = stocktake_holds(v)
     issued, refused = {}, {}
     for key in ids(lines):
         line = work['lines'].get(key)
@@ -90,6 +93,10 @@ def issue(v, order, station, lines):
         part = v.need('item', line['item'])
         if not usable(v, part, station):
             refused[key] = 'unavailable'
+            continue
+        if holds and any(number in holds for number in
+                         [part['id'], *(child['id'] for child in installed_components(v, part['id']))]):
+            refused[key] = 'stocktake_hold'
             continue
         state = 'loaned' if line['mode'] == 'loan' else 'consumed'
         delivery = v.new('delivery', f'{v.seq}:{key}', order=order, line=key, item=part['id'],

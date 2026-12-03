@@ -67,7 +67,8 @@ def trace(v, kind, id):
               'review': 'review', 'approval': 'substitute', 'difference': 'difference',
               'supersedes': 'inspection', 'acceptance': 'inspection'}
     kinds = {'station', 'source', 'item', 'inspection', 'incident', 'review', 'recall', 'order',
-             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty'}
+             'delivery', 'substitute', 'transfer', 'difference', 'repair', 'installation', 'warranty',
+             'stocktake'}
     require(kind in kinds, 'unknown record kind')
     pending = [(kind, id)]
     seen = set()
